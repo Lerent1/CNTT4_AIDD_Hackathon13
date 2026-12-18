@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { checkInBooking, createBooking, fetchBookings, fetchHealth, fetchZones } from "./api/bookingsApi";
+import {
+  checkInBooking,
+  createBooking,
+  extendBooking,
+  fetchBookings,
+  fetchExtensionHistory,
+  fetchHealth,
+  fetchZones,
+} from "./api/bookingsApi";
 
 const INITIAL_FORM = {
   zoneId: "1",
@@ -30,6 +38,9 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", zoneType: "", q: "" });
   const [banner, setBanner] = useState(null);
+  const [extendingId, setExtendingId] = useState(null);
+  const [extraDays, setExtraDays] = useState("1");
+  const [historyState, setHistoryState] = useState({ bookingId: null, items: [] });
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -71,6 +82,33 @@ export default function App() {
       await checkInBooking(id);
       setBanner({ type: "ok", text: `Đã check-in đơn #${id}` });
       await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleExtendSubmit(event) {
+    event.preventDefault();
+    if (!extendingId) return;
+    try {
+      const data = await extendBooking(extendingId, Number(extraDays));
+      setBanner({
+        type: "ok",
+        text: `Đã gia hạn đơn #${extendingId} (+${extraDays} ngày, phí: ${money(data.fee)})`,
+      });
+      setHistoryState({ bookingId: extendingId, items: data.history || [] });
+      setExtendingId(null);
+      setExtraDays("1");
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleViewHistory(id) {
+    try {
+      const data = await fetchExtensionHistory(id);
+      setHistoryState({ bookingId: id, items: data.history || [] });
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -142,17 +180,95 @@ export default function App() {
                 <td>{money(booking.deposit)}</td>
                 <td>{STATUS_LABELS[booking.status] || booking.status}</td>
                 <td>
-                  {booking.status === "RESERVED" && (
-                    <button type="button" onClick={() => handleCheckIn(booking.id)}>
-                      Check-in
+                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    {booking.status === "RESERVED" && (
+                      <button type="button" onClick={() => handleCheckIn(booking.id)}>
+                        Check-in
+                      </button>
+                    )}
+                    {(booking.status === "RESERVED" || booking.status === "ACTIVE") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExtendingId(booking.id);
+                          setExtraDays("1");
+                        }}
+                      >
+                        Gia hạn ({booking.extensionCount}/3)
+                      </button>
+                    )}
+                    <button type="button" onClick={() => handleViewHistory(booking.id)}>
+                      Lịch sử
                     </button>
-                  )}
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {extendingId && (
+        <div className="card">
+          <h3>Gia hạn đơn #{extendingId}</h3>
+          <form className="filter-row" onSubmit={handleExtendSubmit}>
+            <label>
+              Số ngày thêm (1–10){" "}
+              <input
+                type="number"
+                min="1"
+                max="10"
+                step="1"
+                value={extraDays}
+                onChange={(e) => setExtraDays(e.target.value)}
+              />
+            </label>
+            <button type="submit">Xác nhận gia hạn</button>
+            <button type="button" onClick={() => setExtendingId(null)}>
+              Huỷ
+            </button>
+          </form>
+        </div>
+      )}
+
+      {historyState.bookingId && (
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <h3>Lịch sử gia hạn đơn #{historyState.bookingId}</h3>
+            <button type="button" onClick={() => setHistoryState({ bookingId: null, items: [] })}>
+              Đóng
+            </button>
+          </div>
+          {historyState.items.length === 0 ? (
+            <p>Đơn này chưa có lịch sử gia hạn.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Lần</th>
+                  <th>Ngày kết thúc cũ</th>
+                  <th>Ngày kết thúc mới</th>
+                  <th>Số ngày thêm</th>
+                  <th>Phí gia hạn</th>
+                  <th>Ngày gia hạn</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historyState.items.map((item, idx) => (
+                  <tr key={item.id}>
+                    <td>{idx + 1}</td>
+                    <td>{item.previousEndDate}</td>
+                    <td>{item.newEndDate}</td>
+                    <td>{item.extraDays}</td>
+                    <td>{money(item.fee)}</td>
+                    <td>{item.extendedAt}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
     </div>
   );
 }
